@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, FileText, Trash2, Upload, X } from 'lucide-react';
+import { Check, FileText, Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { useStudyStore } from '../hooks/useStudyStore';
 import {
   ExtractMode,
   GeneratedCardDraft,
@@ -8,6 +10,7 @@ import {
   ParsedSection,
   parseStudyFiles,
 } from '../lib/docParser';
+import { generateFlashcardsWithGemini, isGeminiProxyConfigured } from '../lib/geminiClient';
 import { StudySet } from '../types';
 
 interface ImportDocsModalProps {
@@ -23,6 +26,8 @@ interface ImportDocsModalProps {
   }) => Promise<void>;
 }
 
+type GeneratorEngine = 'local' | 'gemini';
+
 const MODE_OPTIONS: Array<{ id: ExtractMode; label: string; desc: string }> = [
   { id: 'auto', label: 'Smart mix', desc: 'Definitions, key sentences, and slide summaries' },
   { id: 'definitions', label: 'Definitions', desc: 'Lines with :, —, -, =, bold terms, or CSV' },
@@ -37,17 +42,25 @@ export function ImportDocsModal({
   onClose,
   onCommit,
 }: ImportDocsModalProps) {
+  const { user } = useStudyStore();
+  const online = useOnlineStatus();
+  const proxyConfigured = isGeminiProxyConfigured();
+
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [parsing, setParsing] = useState(false);
+  const [generatingAI, setGeneratingAI] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastSource, setLastSource] = useState<'local' | 'gemini' | null>(null);
 
+  const [engine, setEngine] = useState<GeneratorEngine>(proxyConfigured ? 'gemini' : 'local');
   const [sections, setSections] = useState<ParsedSection[]>([]);
+  const [rawPdfFile, setRawPdfFile] = useState<File | null>(null);
   const [fileSummaries, setFileSummaries] = useState<Array<{ name: string; sections: number; type: string }>>([]);
   const [drafts, setDrafts] = useState<GeneratedCardDraft[]>([]);
 
   const [mode, setMode] = useState<ExtractMode>('auto');
-  const [maxCards, setMaxCards] = useState(40);
+  const [maxCards, setMaxCards] = useState(30);
   const [includeNotes, setIncludeNotes] = useState(true);
 
   const [targetSetId, setTargetSetId] = useState<string>(defaultSetId ?? (sets[0]?.id || '__new__'));
@@ -57,30 +70,66 @@ export function ImportDocsModal({
 
   useEffect(() => {
     if (open) {
-      setTargetSetId(defaultSetId ?? (sets.length > 0 ? '__new__' : '__new__'));
+      setTargetSetId(defaultSetId ?? '__new__');
     }
-  }, [open, defaultSetId, sets.length]);
+  }, [open, defaultSetId]);
 
   const selectedCount = useMemo(() => drafts.filter((d) => d.selected).length, [drafts]);
+  const hasContent = sections.length > 0 || rawPdfFile !== null;
+  const canUseGemini = proxyConfigured && online && Boolean(user);
 
   if (!open) return null;
 
   const resetAll = () => {
     setSections([]);
+    setRawPdfFile(null);
     setFileSummaries([]);
     setDrafts([]);
     setError(null);
+    setLastSource(null);
     setNewSetTitle('');
     setNewSetExamDate('');
   };
 
-  const regenerate = (nextSections: ParsedSection[], nextMode: ExtractMode, nextMax: number, nextNotes: boolean) => {
+  const regenerateLocal = (
+    nextSections: ParsedSection[],
+    nextMode: ExtractMode,
+    nextMax: number,
+    nextNotes: boolean,
+  ) => {
     const generated = generateFlashcardsFromSections(nextSections, {
       mode: nextMode,
       maxCards: nextMax,
       includeNotesAsHints: nextNotes,
     });
     setDrafts(generated);
+    setLastSource('local');
+  };
+
+  const runGemini = async (
+    nextSections: ParsedSection[],
+    nextPdfFile: File | null,
+    nextMode: ExtractMode,
+    nextMax: number,
+    nextNotes: boolean,
+  ) => {
+    setError(null);
+    setGeneratingAI(true);
+    try {
+      const cards = await generateFlashcardsWithGemini({
+        sections: nextSections,
+        pdfFile: nextPdfFile && nextSections.length === 0 ? nextPdfFile : null,
+        mode: nextMode,
+        maxCards: Math.min(100, nextMax),
+        includeNotes: nextNotes,
+      });
+      setDrafts(cards);
+      setLastSource('gemini');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gemini could not generate flashcards.');
+    } finally {
+      setGeneratingAI(false);
+    }
   };
 
   const handleFiles = async (fileList: FileList | null) => {
@@ -94,14 +143,41 @@ export function ImportDocsModal({
 
     setError(null);
     setParsing(true);
+    setRawPdfFile(null);
     try {
       const result = await parseStudyFiles(valid);
+      const singlePdf = valid.length === 1 && /\.pdf$/i.test(valid[0].name) ? valid[0] : null;
+
       if (result.sections.length === 0) {
-        setError('No readable text was found. Scanned image-only PDFs are not supported offline.');
-        setParsing(false);
+        if (singlePdf && singlePdf.size <= 7 * 1024 * 1024) {
+          setSections([]);
+          setRawPdfFile(singlePdf);
+          setFileSummaries([{ name: singlePdf.name, sections: 0, type: 'Scanned PDF' }]);
+          if (!newSetTitle) setNewSetTitle(result.suggestedSetTitle);
+          if (!defaultSetId) setTargetSetId('__new__');
+          setDrafts([]);
+          setLastSource(null);
+          if (proxyConfigured && canUseGemini) {
+            setEngine('gemini');
+            await runGemini([], singlePdf, mode, maxCards, includeNotes);
+          } else {
+            setEngine('gemini');
+            setError(
+              proxyConfigured
+                ? !online
+                  ? 'This PDF looks scanned (no embedded text). Connect to the internet to read it with Gemini.'
+                  : 'This PDF looks scanned (no embedded text). Sign in with Google in Settings to read it with Gemini.'
+                : 'This PDF looks scanned (no embedded text). Connect the free Cloudflare Worker proxy to read scanned PDFs with Gemini.',
+            );
+          }
+          return;
+        }
+        setError('No readable text was found. Scanned image-only PDFs require Gemini via the Cloudflare Worker proxy.');
         return;
       }
+
       setSections(result.sections);
+      setRawPdfFile(singlePdf);
       setFileSummaries(result.fileSummaries);
       if (!newSetTitle) {
         setNewSetTitle(result.suggestedSetTitle);
@@ -109,7 +185,12 @@ export function ImportDocsModal({
       if (!defaultSetId) {
         setTargetSetId('__new__');
       }
-      regenerate(result.sections, mode, maxCards, includeNotes);
+
+      if (engine === 'gemini' && canUseGemini) {
+        await runGemini(result.sections, null, mode, maxCards, includeNotes);
+      } else {
+        regenerateLocal(result.sections, mode, maxCards, includeNotes);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not read that file. Please try another document.');
     } finally {
@@ -160,7 +241,7 @@ export function ImportDocsModal({
               Create cards from slides or documents
             </h2>
             <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-              Upload PowerPoint (.pptx), PDF (.pdf), Word (.docx), or notes (.txt, .md, .csv). Processed privately on your device — works offline.
+              Upload PowerPoint (.pptx), PDF (.pdf), Word (.docx), or notes (.txt, .md, .csv). Choose On-device (offline) or Gemini AI (via your free Cloudflare Worker proxy).
             </p>
           </div>
           <button
@@ -177,6 +258,63 @@ export function ImportDocsModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+          {/* Engine Switch */}
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--surface-muted)] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setEngine('local');
+                  setError(null);
+                  if (sections.length > 0) {
+                    regenerateLocal(sections, mode, maxCards, includeNotes);
+                  }
+                }}
+                className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                  engine === 'local'
+                    ? 'bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                }`}
+              >
+                <FileText className="h-4 w-4" aria-hidden="true" />
+                On-device (offline)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEngine('gemini');
+                  setError(null);
+                }}
+                className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                  engine === 'gemini'
+                    ? 'bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                }`}
+              >
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                Gemini AI
+              </button>
+            </div>
+
+            {engine === 'gemini' && !proxyConfigured && (
+              <p className="rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3.5 py-2.5 text-xs text-[var(--ink-muted)] leading-relaxed">
+                Gemini AI isn&apos;t linked to this build yet. Follow <span className="font-mono-num text-[var(--ink)]">cloudflare-worker/SETUP.md</span> to connect your free Cloudflare Worker proxy and set <span className="font-mono-num text-[var(--ink)]">VITE_GEMINI_PROXY_URL</span> in GitHub Actions Variables. You can keep using <strong>On-device</strong> right now.
+              </p>
+            )}
+
+            {engine === 'gemini' && proxyConfigured && !online && (
+              <p className="rounded-xl bg-[var(--warn-soft)] px-3.5 py-2.5 text-xs text-[var(--warn)]">
+                You&apos;re offline. Reconnect to use Gemini AI, or switch to On-device mode.
+              </p>
+            )}
+
+            {engine === 'gemini' && proxyConfigured && online && !user && (
+              <p className="rounded-xl bg-[var(--warn-soft)] px-3.5 py-2.5 text-xs text-[var(--warn)]">
+                Sign in with Google in Settings before using Gemini AI (this protects your free proxy quota).
+              </p>
+            )}
+          </div>
+
           {/* Drop Zone */}
           <div
             onDragOver={(e) => {
@@ -206,7 +344,11 @@ export function ImportDocsModal({
           >
             <Upload className="h-7 w-7 text-[var(--accent)]" aria-hidden="true" />
             <p className="mt-2.5 text-sm font-medium text-[var(--ink)]">
-              {parsing ? 'Reading document…' : 'Tap to choose files or drag them here'}
+              {parsing
+                ? 'Reading document…'
+                : generatingAI
+                  ? 'Gemini is creating flashcards…'
+                  : 'Tap to choose files or drag them here'}
             </p>
             <p className="mt-1 text-xs text-[var(--ink-muted)]">
               .pptx · .pdf · .docx · .txt · .md · .csv (multiple files supported)
@@ -224,8 +366,21 @@ export function ImportDocsModal({
           </div>
 
           {error && (
-            <div className="rounded-xl bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger)]">
-              {error}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger)]">
+              <span className="flex-1 min-w-[200px]">{error}</span>
+              {engine === 'gemini' && sections.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEngine('local');
+                    setError(null);
+                    regenerateLocal(sections, mode, maxCards, includeNotes);
+                  }}
+                  className="shrink-0 rounded-lg border border-current px-3 py-1.5 text-xs font-medium hover:opacity-80 cursor-pointer"
+                >
+                  Use on-device instead
+                </button>
+              )}
             </div>
           )}
 
@@ -236,7 +391,9 @@ export function ImportDocsModal({
                   <FileText className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
                   <strong className="font-medium text-[var(--ink)]">{f.name}</strong>
                   <span className="font-mono-num">
-                    ({f.sections} {f.type === 'Slides' ? 'slides' : f.type === 'PDF' ? 'pages' : 'sections'})
+                    {f.type === 'Scanned PDF'
+                      ? '(Scanned PDF)'
+                      : `(${f.sections} ${f.type === 'Slides' ? 'slides' : f.type === 'PDF' ? 'pages' : 'sections'})`}
                   </span>
                 </span>
               ))}
@@ -250,7 +407,7 @@ export function ImportDocsModal({
             </div>
           )}
 
-          {sections.length > 0 && (
+          {hasContent && (
             <>
               {/* Extraction Controls */}
               <div className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--canvas)] p-4">
@@ -267,7 +424,9 @@ export function ImportDocsModal({
                           type="button"
                           onClick={() => {
                             setMode(opt.id);
-                            regenerate(sections, opt.id, maxCards, includeNotes);
+                            if (engine === 'local' && sections.length > 0) {
+                              regenerateLocal(sections, opt.id, maxCards, includeNotes);
+                            }
                           }}
                           className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
                             active
@@ -290,7 +449,9 @@ export function ImportDocsModal({
                       checked={includeNotes}
                       onChange={(e) => {
                         setIncludeNotes(e.target.checked);
-                        regenerate(sections, mode, maxCards, e.target.checked);
+                        if (engine === 'local' && sections.length > 0) {
+                          regenerateLocal(sections, mode, maxCards, e.target.checked);
+                        }
                       }}
                       className="h-4 w-4 accent-[var(--accent)]"
                     />
@@ -299,24 +460,49 @@ export function ImportDocsModal({
 
                   <div className="flex items-center gap-2.5">
                     <label htmlFor="doc-max-cards" className="text-xs text-[var(--ink-muted)] whitespace-nowrap">
-                      Max cards: <span className="font-mono-num text-[var(--ink)] font-medium">{maxCards}</span>
+                      Max cards: <span className="font-mono-num text-[var(--ink)] font-medium">{engine === 'gemini' ? Math.min(100, maxCards) : maxCards}</span>
                     </label>
                     <input
                       id="doc-max-cards"
                       type="range"
                       min={10}
-                      max={150}
+                      max={engine === 'gemini' ? 100 : 150}
                       step={5}
-                      value={maxCards}
+                      value={engine === 'gemini' ? Math.min(100, maxCards) : maxCards}
                       onChange={(e) => {
                         const val = Number(e.target.value);
                         setMaxCards(val);
-                        regenerate(sections, mode, val, includeNotes);
+                        if (engine === 'local' && sections.length > 0) {
+                          regenerateLocal(sections, mode, val, includeNotes);
+                        }
                       }}
                       className="w-28 accent-[var(--accent)]"
                     />
                   </div>
                 </div>
+
+                {engine === 'gemini' && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
+                    <p className="text-xs text-[var(--ink-muted)]">
+                      {lastSource === 'gemini'
+                        ? 'Drafted with Gemini AI. Adjust options and regenerate anytime.'
+                        : 'Sends extracted text (or scanned PDF) to your private Cloudflare Worker proxy.'}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={!canUseGemini || generatingAI}
+                      onClick={() => void runGemini(sections, rawPdfFile, mode, maxCards, includeNotes)}
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-medium text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] disabled:opacity-40 cursor-pointer"
+                    >
+                      {generatingAI ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {generatingAI ? 'Generating…' : lastSource === 'gemini' ? 'Regenerate with Gemini' : 'Generate with Gemini'}
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Destination Set */}
@@ -398,7 +584,13 @@ export function ImportDocsModal({
 
                 {drafts.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-[var(--border)] p-6 text-center text-sm text-[var(--ink-muted)]">
-                    No cards matched this extraction style. Try switching to <strong>Smart mix</strong> or <strong>Slide summaries</strong>.
+                    {engine === 'gemini'
+                      ? 'Ready to draft cards with Gemini AI. Click "Generate with Gemini" above.'
+                      : (
+                        <>
+                          No cards matched this extraction style. Try switching to <strong>Smart mix</strong> or <strong>Slide summaries</strong>.
+                        </>
+                      )}
                   </p>
                 ) : (
                   <div className="max-h-72 overflow-y-auto divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--canvas)]">
@@ -468,7 +660,13 @@ export function ImportDocsModal({
         {/* Footer */}
         <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-6 py-4 pb-safe">
           <span className="text-xs text-[var(--ink-muted)]">
-            {drafts.length > 0 ? `${selectedCount} cards ready to save` : 'No server uploads or API keys needed'}
+            {drafts.length > 0
+              ? `${selectedCount} cards ready to save${lastSource === 'gemini' ? ' · via Gemini' : ''}`
+              : engine === 'gemini'
+                ? proxyConfigured
+                  ? 'Connected to your private Cloudflare proxy'
+                  : 'Connect Cloudflare proxy or use On-device'
+                : 'On-device mode — works offline'}
           </span>
           <div className="flex items-center gap-2.5">
             <button

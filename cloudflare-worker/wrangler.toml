@@ -1,0 +1,9 @@
+name = "study-gemini-proxy"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://ellagolson.github.io"
+FIREBASE_PROJECT_ID = "ancient-shade-2c70r"
+# Optional: restrict usage strictly to your Google email
+# ALLOWED_EMAIL = "EllaGOlson29@gmail.com"
