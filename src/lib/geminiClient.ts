@@ -82,7 +82,7 @@ export async function generateFlashcardsWithGemini({
   }
 
   if (!navigator.onLine) {
-    throw new Error('You are offline. Switch to On-device mode or reconnect to use Gemini.');
+    throw new Error('You are offline. Reconnect to the internet to generate flashcards with Gemini.');
   }
 
   const currentUser = auth.currentUser;

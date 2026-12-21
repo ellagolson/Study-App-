@@ -213,7 +213,7 @@ export function SettingsView({ onOpenDocImport }: SettingsViewProps) {
         <div>
           <h2 className="font-display text-lg font-semibold text-[var(--ink)]">Import from slides or documents</h2>
           <p className="mt-1 text-sm text-[var(--ink-muted)] leading-relaxed">
-            Upload PowerPoint (.pptx), PDF (.pdf), Word (.docx), or notes (.txt, .md, .csv) to draft flashcards on your device offline — or with Gemini via your free Cloudflare Worker proxy.
+            Upload PowerPoint (.pptx), PDF (.pdf), Word (.docx), or notes (.txt, .md, .csv) and let Gemini AI turn them into flashcards via your private Cloudflare Worker proxy.
           </p>
         </div>
         <button
