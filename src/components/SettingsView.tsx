@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Cloud, Download, LogOut, Moon, Sun, Monitor, Upload } from 'lucide-react';
+import { Cloud, Download, FileUp, LogOut, Moon, Sun, Monitor, Upload } from 'lucide-react';
 import { useStudyStore } from '../hooks/useStudyStore';
 import { FIREBASE_AUTH_DOMAIN, isIOSStandalonePWA } from '../lib/firebase';
 import { downloadBackupFile } from '../lib/storage';
@@ -7,7 +7,11 @@ import { getStrictnessSummary } from '../lib/grading';
 import { GradingStrictness, ThemeMode } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
-export function SettingsView() {
+interface SettingsViewProps {
+  onOpenDocImport: () => void;
+}
+
+export function SettingsView({ onOpenDocImport }: SettingsViewProps) {
   const {
     user,
     preferences,
@@ -202,6 +206,23 @@ export function SettingsView() {
             className="h-5 w-5 accent-[var(--accent)] cursor-pointer"
           />
         </div>
+      </section>
+
+      {/* Create Cards from Slides or Documents */}
+      <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6 space-y-4">
+        <div>
+          <h2 className="font-display text-lg font-semibold text-[var(--ink)]">Import from slides or documents</h2>
+          <p className="mt-1 text-sm text-[var(--ink-muted)] leading-relaxed">
+            Upload PowerPoint (.pptx), PDF (.pdf), Word (.docx), or notes (.txt, .md, .csv) to draft flashcards automatically right on your device. No server uploads or API keys required.
+          </p>
+        </div>
+        <button
+          onClick={onOpenDocImport}
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-sm font-medium text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] transition-colors cursor-pointer"
+        >
+          <FileUp className="h-4 w-4" aria-hidden="true" />
+          Upload slides or study docs
+        </button>
       </section>
 
       {/* Export / Import Backup */}

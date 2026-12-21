@@ -178,7 +178,7 @@ interface StudyContextValue {
     hint?: string;
     starred?: boolean;
   }) => Promise<StudyCard>;
-  addCardsBulk: (setId: string, items: Array<{ term: string; definition: string; acceptedDefinitions?: string[] }>) => Promise<number>;
+  addCardsBulk: (setId: string, items: Array<{ term: string; definition: string; acceptedDefinitions?: string[]; hint?: string }>) => Promise<number>;
   updateCard: (setId: string, cardId: string, patch: Partial<Pick<StudyCard, 'term' | 'definition' | 'acceptedTerms' | 'acceptedDefinitions' | 'hint' | 'starred'>>) => Promise<void>;
   deleteCard: (setId: string, cardId: string) => Promise<void>;
   saveCardProgress: (progress: CardProgress) => Promise<void>;
@@ -732,7 +732,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
   const addCardsBulk = useCallback(
     async (
       setId: string,
-      items: Array<{ term: string; definition: string; acceptedDefinitions?: string[] }>,
+      items: Array<{ term: string; definition: string; acceptedDefinitions?: string[]; hint?: string }>,
     ): Promise<number> => {
       const valid = items
         .map((it) => ({
@@ -743,6 +743,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
             LIMITS.ACCEPTED_LIST_MAX,
             LIMITS.ACCEPTED_ITEM_MAX,
           ),
+          hint: it.hint ? sanitizeString(it.hint, LIMITS.HINT_MAX) : undefined,
         }))
         .filter((it) => it.term.length > 0 && it.definition.length > 0)
         .slice(0, 400);
@@ -758,6 +759,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         term: it.term,
         definition: it.definition,
         acceptedDefinitions: it.acceptedDefinitions.length ? it.acceptedDefinitions : undefined,
+        hint: it.hint || undefined,
         starred: false,
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -781,6 +783,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
                   term: c.term,
                   definition: c.definition,
                   acceptedDefinitions: c.acceptedDefinitions,
+                  hint: c.hint,
                   starred: false,
                   createdAt: serverTimestamp(),
                   updatedAt: serverTimestamp(),

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GardenView } from './components/GardenView';
 import { Header, NavTab } from './components/Header';
+import { ImportDocsModal } from './components/ImportDocsModal';
 import { LearnSessionView, SessionResultSummary } from './components/LearnSessionView';
 import { LearnSetupView } from './components/LearnSetupView';
 import { LibraryView } from './components/LibraryView';
@@ -23,10 +24,12 @@ type RouteView =
   | { name: 'settings' };
 
 function StudyShell() {
-  const { sets, createSet, updateSet } = useStudyStore();
+  const { sets, createSet, updateSet, addCardsBulk } = useStudyStore();
   const [route, setRoute] = useState<RouteView>({ name: 'library' });
   const [showSetModal, setShowSetModal] = useState(false);
   const [editingSet, setEditingSet] = useState<StudySet | null>(null);
+  const [docImportOpen, setDocImportOpen] = useState(false);
+  const [docImportSetId, setDocImportSetId] = useState<string | null>(null);
 
   // Sync top-level hash for bookmarkable/reload-safe GitHub Pages navigation
   useEffect(() => {
@@ -108,6 +111,10 @@ function StudyShell() {
               setEditingSet(null);
               setShowSetModal(true);
             }}
+            onOpenDocImport={() => {
+              setDocImportSetId(null);
+              setDocImportOpen(true);
+            }}
           />
         )}
 
@@ -120,6 +127,10 @@ function StudyShell() {
               const target = sets.find((s) => s.id === sid) ?? null;
               setEditingSet(target);
               setShowSetModal(true);
+            }}
+            onOpenDocImport={(sid) => {
+              setDocImportSetId(sid);
+              setDocImportOpen(true);
             }}
           />
         )}
@@ -166,7 +177,14 @@ function StudyShell() {
         )}
 
         {route.name === 'garden' && <GardenView />}
-        {route.name === 'settings' && <SettingsView />}
+        {route.name === 'settings' && (
+          <SettingsView
+            onOpenDocImport={() => {
+              setDocImportSetId(null);
+              setDocImportOpen(true);
+            }}
+          />
+        )}
       </main>
 
       <OfflineIndicator />
@@ -185,6 +203,26 @@ function StudyShell() {
             const created = await createSet(data);
             openSet(created.id);
           }
+        }}
+      />
+
+      <ImportDocsModal
+        open={docImportOpen}
+        sets={sets}
+        defaultSetId={docImportSetId}
+        onClose={() => setDocImportOpen(false)}
+        onCommit={async ({ targetSetId, newSetTitle, newSetExamDate, cards }) => {
+          let destId = targetSetId;
+          if (!destId) {
+            const created = await createSet({
+              title: newSetTitle,
+              description: 'Generated from uploaded study documents.',
+              examDate: newSetExamDate,
+            });
+            destId = created.id;
+          }
+          await addCardsBulk(destId, cards);
+          openSet(destId);
         }}
       />
     </div>

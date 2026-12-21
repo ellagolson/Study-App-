@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Calendar, Cloud, Download, Plus, Upload, ArrowRight, Sprout } from 'lucide-react';
+import { Calendar, Cloud, Download, FileUp, Plus, Upload, ArrowRight, Sprout } from 'lucide-react';
 import { useStudyStore } from '../hooks/useStudyStore';
 import { computeDailyPlan } from '../lib/srs';
 import { downloadBackupFile } from '../lib/storage';
@@ -13,6 +13,7 @@ interface LibraryViewProps {
   onStartLearn: (setId: string) => void;
   onOpenGarden: () => void;
   onOpenCreateModal: () => void;
+  onOpenDocImport: () => void;
 }
 
 export function LibraryView({
@@ -20,6 +21,7 @@ export function LibraryView({
   onStartLearn,
   onOpenGarden,
   onOpenCreateModal,
+  onOpenDocImport,
 }: LibraryViewProps) {
   const {
     user,
@@ -308,6 +310,13 @@ export function LibraryView({
           </h2>
           <div className="flex flex-wrap items-center gap-2">
             <button
+              onClick={onOpenDocImport}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3.5 py-2 text-xs font-medium text-[var(--accent)] hover:opacity-90 transition-opacity cursor-pointer"
+            >
+              <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+              From slides / docs
+            </button>
+            <button
               onClick={() => downloadBackupFile(getSnapshot())}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)] transition-colors cursor-pointer"
             >
@@ -347,6 +356,13 @@ export function LibraryView({
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 Create set
+              </button>
+              <button
+                onClick={onOpenDocImport}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)] transition-colors cursor-pointer"
+              >
+                <FileUp className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+                Upload slides / docs
               </button>
               <button
                 onClick={() => {

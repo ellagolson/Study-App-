@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Calendar,
   ClipboardPaste,
+  FileUp,
   Pencil,
   Plus,
   RotateCcw,
@@ -24,9 +25,10 @@ interface SetDetailViewProps {
   onBack: () => void;
   onStartLearn: (setId: string) => void;
   onEditSetMeta: (setId: string) => void;
+  onOpenDocImport: (setId: string) => void;
 }
 
-export function SetDetailView({ setId, onBack, onStartLearn, onEditSetMeta }: SetDetailViewProps) {
+export function SetDetailView({ setId, onBack, onStartLearn, onEditSetMeta, onOpenDocImport }: SetDetailViewProps) {
   const {
     sets,
     cardsBySet,
@@ -223,14 +225,24 @@ export function SetDetailView({ setId, onBack, onStartLearn, onEditSetMeta }: Se
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <h2 className="font-display text-lg font-semibold text-[var(--ink)]">Add a card</h2>
-          <button
-            type="button"
-            onClick={() => setShowBulkModal(true)}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--border)] px-3.5 py-2 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)] cursor-pointer"
-          >
-            <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
-            Bulk paste cards
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenDocImport(setId)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3.5 py-2 text-xs font-medium text-[var(--accent)] hover:opacity-90 cursor-pointer"
+            >
+              <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+              From slides / docs
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBulkModal(true)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--border)] px-3.5 py-2 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-muted)] cursor-pointer"
+            >
+              <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
+              Bulk paste cards
+            </button>
+          </div>
         </div>
 
         <form onSubmit={(e) => void handleAddCard(e)} className="space-y-3">
