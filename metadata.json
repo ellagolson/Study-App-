@@ -1,0 +1,6 @@
+{
+  "name": "Study",
+  "description": "An adaptive flashcard and spaced-repetition study app with exam countdowns, retype-on-miss practice, offline PWA support, and cross-device Firebase sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

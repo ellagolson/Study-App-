@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Study</title>
+    <script>
+      // Redirect unknown subpaths on GitHub Pages back to index with hash preserved
+      const seg = window.location.pathname.split('/').filter(Boolean);
+      const base = seg.length > 0 ? '/' + seg[0] + '/' : '/';
+      window.location.replace(base + (window.location.hash || '#/'));
+    </script>
+  </head>
+  <body></body>
+</html>

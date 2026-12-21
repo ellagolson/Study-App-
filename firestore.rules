@@ -1,0 +1,292 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Reusable Hardened Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalBoundedString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isBoundedStringArray(arr, maxItems) {
+      return arr is list && arr.size() <= maxItems && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 300));
+    }
+
+    function isValidPlant(plant) {
+      return plant is map
+        && plant.keys().hasAll(['species', 'xp', 'totalWaterings'])
+        && plant.keys().hasOnly(['species', 'xp', 'totalWaterings', 'lastWateredAt'])
+        && plant.species is string
+        && plant.species in ['monstera', 'fern', 'bonsai', 'lavender']
+        && plant.xp is int && plant.xp >= 0 && plant.xp <= 10000000
+        && plant.totalWaterings is int && plant.totalWaterings >= 0 && plant.totalWaterings <= 1000000
+        && isOptionalBoundedString(plant, 'lastWateredAt', 40);
+    }
+
+    function isValidDailyStats(stats) {
+      return stats is map
+        && stats.keys().hasAll(['streak', 'longestStreak', 'todayDate', 'todayCount', 'todayMinutes'])
+        && stats.keys().hasOnly(['streak', 'longestStreak', 'lastStudyDate', 'todayDate', 'todayCount', 'todayMinutes'])
+        && stats.streak is int && stats.streak >= 0 && stats.streak <= 100000
+        && stats.longestStreak is int && stats.longestStreak >= 0 && stats.longestStreak <= 100000
+        && stats.todayDate is string && stats.todayDate.size() <= 20
+        && stats.todayCount is int && stats.todayCount >= 0 && stats.todayCount <= 100000
+        && stats.todayMinutes is number && stats.todayMinutes >= 0 && stats.todayMinutes <= 10000
+        && isOptionalBoundedString(stats, 'lastStudyDate', 20);
+    }
+
+    function isValidPreferences(prefs) {
+      return prefs is map
+        && prefs.keys().hasAll([
+          'theme', 'answerWith', 'strictness', 'audioEnabled', 'audioRate',
+          'retypeEnabled', 'retypeCount', 'retypeMode', 'shuffle'
+        ])
+        && prefs.keys().hasOnly([
+          'theme', 'answerWith', 'strictness', 'audioEnabled', 'audioVoice', 'audioRate',
+          'retypeEnabled', 'retypeCount', 'retypeMode', 'shuffle', 'enabledTypes',
+          'defaultTargetType', 'defaultTargetValue'
+        ])
+        && prefs.theme is string && prefs.theme in ['light', 'dark', 'system']
+        && prefs.answerWith is string && prefs.answerWith in ['term', 'definition', 'both']
+        && prefs.strictness is string && prefs.strictness in ['relaxed', 'moderate', 'strict']
+        && prefs.audioEnabled is bool
+        && isOptionalBoundedString(prefs, 'audioVoice', 200)
+        && prefs.audioRate is number && prefs.audioRate >= 0.5 && prefs.audioRate <= 2.0
+        && prefs.retypeEnabled is bool
+        && prefs.retypeCount is int && prefs.retypeCount >= 1 && prefs.retypeCount <= 3
+        && prefs.retypeMode is string && prefs.retypeMode in ['copy', 'memory']
+        && prefs.shuffle is bool
+        && (!('enabledTypes' in prefs) || isBoundedStringArray(prefs.enabledTypes, 10))
+        && (!('defaultTargetType' in prefs) || (prefs.defaultTargetType is string && prefs.defaultTargetType in ['cards', 'minutes']))
+        && (!('defaultTargetValue' in prefs) || (prefs.defaultTargetValue is int && prefs.defaultTargetValue >= 1 && prefs.defaultTargetValue <= 500));
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'plant', 'dailyStats', 'preferences', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'email', 'photoURL', 'plant', 'dailyStats', 'preferences', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId
+        && isOptionalBoundedString(data, 'displayName', 120)
+        && isOptionalBoundedString(data, 'email', 200)
+        && isOptionalBoundedString(data, 'photoURL', 500)
+        && isValidPlant(data.plant)
+        && isValidDailyStats(data.dailyStats)
+        && isValidPreferences(data.preferences)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudySet(data, userId, setId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'description', 'cardCount', 'masteredCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'description', 'examDate', 'cardCount', 'masteredCount', 'lastStudiedAt', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == setId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.description is string && data.description.size() <= 600
+        && isOptionalBoundedString(data, 'examDate', 20)
+        && data.cardCount is int && data.cardCount >= 0 && data.cardCount <= 10000
+        && data.masteredCount is int && data.masteredCount >= 0 && data.masteredCount <= 10000
+        && isOptionalBoundedString(data, 'lastStudiedAt', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudyCard(data, userId, setId, cardId) {
+      return data.keys().hasAll(['id', 'setId', 'ownerId', 'term', 'definition', 'starred', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'setId', 'ownerId', 'term', 'definition', 'acceptedTerms', 'acceptedDefinitions', 'hint', 'starred', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == cardId && isValidId(data.id)
+        && data.setId is string && data.setId == setId && isValidId(data.setId)
+        && data.ownerId is string && data.ownerId == userId
+        && data.term is string && data.term.size() >= 1 && data.term.size() <= 1000
+        && data.definition is string && data.definition.size() >= 1 && data.definition.size() <= 2000
+        && (!('acceptedTerms' in data) || isBoundedStringArray(data.acceptedTerms, 10))
+        && (!('acceptedDefinitions' in data) || isBoundedStringArray(data.acceptedDefinitions, 10))
+        && isOptionalBoundedString(data, 'hint', 300)
+        && data.starred is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCardProgress(data, userId, setId, cardId) {
+      return data.keys().hasAll([
+          'cardId', 'setId', 'ownerId', 'stage', 'recognitionHits', 'recallHits',
+          'correctSessions', 'ease', 'intervalDays', 'reps', 'lapses', 'dueAt', 'lastOutcome', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'cardId', 'setId', 'ownerId', 'stage', 'recognitionHits', 'recallHits',
+          'correctSessions', 'ease', 'intervalDays', 'reps', 'lapses', 'dueAt', 'lastReviewedAt', 'lastOutcome', 'updatedAt'
+        ])
+        && data.cardId is string && data.cardId == cardId && isValidId(data.cardId)
+        && data.setId is string && data.setId == setId && isValidId(data.setId)
+        && data.ownerId is string && data.ownerId == userId
+        && data.stage is string && data.stage in ['new', 'learning', 'familiar', 'mastered']
+        && data.recognitionHits is int && data.recognitionHits >= 0 && data.recognitionHits <= 100000
+        && data.recallHits is int && data.recallHits >= 0 && data.recallHits <= 100000
+        && isBoundedStringArray(data.correctSessions, 10)
+        && data.ease is number && data.ease >= 1.1 && data.ease <= 5.0
+        && data.intervalDays is number && data.intervalDays >= 0 && data.intervalDays <= 3650
+        && data.reps is int && data.reps >= 0 && data.reps <= 100000
+        && data.lapses is int && data.lapses >= 0 && data.lapses <= 100000
+        && data.dueAt is string && data.dueAt.size() <= 40
+        && isOptionalBoundedString(data, 'lastReviewedAt', 40)
+        && data.lastOutcome is string && data.lastOutcome in ['correct', 'incorrect', 'none']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSessionLog(data, userId, sessionId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'setId', 'goal', 'answeredCount', 'correctCount',
+          'bestStreak', 'xpEarned', 'durationSec', 'completedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'setId', 'goal', 'answeredCount', 'correctCount',
+          'bestStreak', 'xpEarned', 'durationSec', 'completedAt'
+        ])
+        && data.id is string && data.id == sessionId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.setId is string && isValidId(data.setId)
+        && data.goal is string && data.goal in ['learn', 'review', 'cram']
+        && data.answeredCount is int && data.answeredCount >= 0 && data.answeredCount <= 10000
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 10000
+        && data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 10000
+        && data.xpEarned is int && data.xpEarned >= 0 && data.xpEarned <= 100000
+        && data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400
+        && data.completedAt is timestamp;
+    }
+
+    function parentSetBelongsToUser(userId, setId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/sets/$(setId))
+        && get(/databases/$(database)/documents/users/$(userId)/sets/$(setId)).data.ownerId == userId;
+    }
+
+    // ---- User Profile (PII isolated strictly to owner) ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'photoURL', 'plant', 'dailyStats', 'preferences', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // ---- Study Sets ----
+      match /sets/{setId} {
+        allow get: if isValidId(userId) && isValidId(setId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(setId)
+          && isOwner(userId)
+          && isValidStudySet(incoming(), userId, setId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(setId)
+          && isOwner(userId)
+          && isValidStudySet(incoming(), userId, setId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'examDate', 'cardCount', 'masteredCount', 'lastStudiedAt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(setId) && isOwner(userId);
+
+        // ---- Flashcards ----
+        match /cards/{cardId} {
+          allow get: if isValidId(userId) && isValidId(setId) && isValidId(cardId) && isOwner(userId);
+          allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(setId) && isValidId(cardId)
+            && isOwner(userId)
+            && isValidStudyCard(incoming(), userId, setId, cardId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && parentSetBelongsToUser(userId, setId);
+          allow update: if isValidId(userId) && isValidId(setId) && isValidId(cardId)
+            && isOwner(userId)
+            && isValidStudyCard(incoming(), userId, setId, cardId)
+            && incoming().id == existing().id
+            && incoming().setId == existing().setId
+            && incoming().ownerId == existing().ownerId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'term', 'definition', 'acceptedTerms', 'acceptedDefinitions', 'hint', 'starred', 'updatedAt'
+            ]);
+          allow delete: if isValidId(userId) && isValidId(setId) && isValidId(cardId) && isOwner(userId);
+        }
+
+        // ---- Card Progress (Adaptive SRS) ----
+        match /progress/{cardId} {
+          allow get: if isValidId(userId) && isValidId(setId) && isValidId(cardId) && isOwner(userId);
+          allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(setId) && isValidId(cardId)
+            && isOwner(userId)
+            && isValidCardProgress(incoming(), userId, setId, cardId)
+            && incoming().updatedAt == request.time
+            && parentSetBelongsToUser(userId, setId);
+          allow update: if isValidId(userId) && isValidId(setId) && isValidId(cardId)
+            && isOwner(userId)
+            && isValidCardProgress(incoming(), userId, setId, cardId)
+            && incoming().cardId == existing().cardId
+            && incoming().setId == existing().setId
+            && incoming().ownerId == existing().ownerId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'stage', 'recognitionHits', 'recallHits', 'correctSessions',
+              'ease', 'intervalDays', 'reps', 'lapses', 'dueAt', 'lastReviewedAt', 'lastOutcome', 'updatedAt'
+            ]);
+          allow delete: if isValidId(userId) && isValidId(setId) && isValidId(cardId) && isOwner(userId);
+        }
+      }
+
+      // ---- Study Session Logs ----
+      match /sessions/{sessionId} {
+        allow get: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(sessionId)
+          && isOwner(userId)
+          && isValidSessionLog(incoming(), userId, sessionId)
+          && incoming().completedAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
+      }
+    }
+  }
+}
